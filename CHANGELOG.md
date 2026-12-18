@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ## Unreleased
 
 ### Added
+* `craneLib.buildDepsPerCrate`: like `buildDepsOnly` but builds every crates.io
+  dependency in its own derivation, so that changing `Cargo.lock` only rebuilds
+  the crates which changed and their dependents.
 * `craneLib.buildPackage` and `craneLib.buildTrunkPackage` now populate the
   derivation's `meta.description` from the crate's `package.description` (or
   `workspace.package.description`) in its root Cargo.toml, unless

@@ -2,6 +2,17 @@ configureCargoVendoredDepsHook() {
   local vendoredDir="${1:-${cargoVendorDir:?not defined}}"
   local cargoConfig="${2:-${CARGO_HOME:?not defined}/config.toml}"
 
+  if [[ -n "${craneStableVendorDir-}" ]]; then
+    local stableDir="${NIX_BUILD_TOP:?not defined}/.crane-vendor"
+    ln -sfn "${vendoredDir}" "${stableDir}"
+    echo "will refer to ${vendoredDir} as ${stableDir}"
+    if [[ -f "${vendoredDir}/config.toml" ]]; then
+      sed "s|${vendoredDir}|${stableDir}|g" "${vendoredDir}/config.toml" >>"${cargoConfig}"
+      return
+    fi
+    local vendoredDir="${stableDir}"
+  fi
+
   # NB: we add this configuration to $CARGO_HOME/config.toml
   # instead of .cargo/config.toml. This allows cargo to honor the
   # project's configuration (if it exists) with greater specificity

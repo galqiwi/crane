@@ -1,8 +1,85 @@
+inheritPerCrateArtifacts() {
+  local cargoTargetDir="${1:?cargoTargetDir not defined}"
+  shift
+
+  mkdir -p "${cargoTargetDir}"
+
+  local sources=()
+  local artifacts
+  for artifacts in "$@"; do
+    if [ -d "${artifacts}/target" ]; then
+      sources+=("${artifacts}/target/")
+    fi
+  done
+
+  echo "inheriting cargo artifacts of ${#sources[@]} crates to ${cargoTargetDir}"
+
+  if [ "${#sources[@]}" -gt 0 ]; then
+    local rsyncExcludes=(--exclude '*.rlib' --exclude '*.rmeta')
+    local linked=('(' -type l -or -type f '(' -name '*.rlib' -or -name '*.rmeta' ')' ')')
+    if [ -n "${doNotLinkInheritedArtifacts-}" ]; then
+      rsyncExcludes=()
+      linked=(-type l)
+    fi
+
+    rsync \
+      --recursive \
+      --times \
+      --chmod=u+w \
+      --executability \
+      "${rsyncExcludes[@]}" \
+      "${sources[@]}" \
+      "${cargoTargetDir}/"
+
+    local source
+    for source in "${sources[@]}"; do
+      find "${source}" "${linked[@]}" -printf '%y\0%p\0%P\0'
+    done | (
+      cd "${cargoTargetDir}" || exit 1
+      while IFS= read -r -d '' type && IFS= read -r -d '' orig && IFS= read -r -d '' file; do
+        if [ "${type}" = l ]; then
+          cp --no-dereference --remove-destination "${orig}" "${file}"
+        else
+          ln -sfn "${orig}" "${file}"
+        fi
+      done
+    )
+  fi
+
+  (cd "${cargoTargetDir}" && find . -mindepth 1 -print0 | LC_ALL=C sort -z) >"${NIX_BUILD_TOP:?not defined}/.crane-per-crate-inherited"
+  touch "${NIX_BUILD_TOP}/.crane-per-crate-marker"
+}
+
+materializeInheritedCargoArtifacts() {
+  local cargoTargetDir="${1:-${CARGO_TARGET_DIR:-target}}"
+
+  echo "replacing symlinks to inherited cargo artifacts in ${cargoTargetDir} with copies"
+  find "${cargoTargetDir}" -type l -lname "${NIX_STORE:-/nix/store}/*" -print0 \
+    | while IFS= read -r -d '' file; do
+      cp --preserve=timestamps --no-preserve=ownership --remove-destination "$(readlink "${file}")" "${file}"
+      chmod u+w "${file}"
+    done
+}
+
+inheritPerCrateArtifactsFromEnv() {
+  # shellcheck disable=SC2086
+  inheritPerCrateArtifacts "${CARGO_TARGET_DIR:-target}" ${cranePerCrateArtifacts-}
+}
+
 inheritCargoArtifacts() {
   # Allow for calling with customized parameters
   # or fall back to defaults if none are provided
   local preparedArtifacts="${1:-${cargoArtifacts:?not defined}}"
   local cargoTargetDir="${2:-${CARGO_TARGET_DIR:-target}}"
+
+  if [ -f "${preparedArtifacts}/crane-artifact-list" ]; then
+    local perCrateArtifacts
+    mapfile -t perCrateArtifacts <"${preparedArtifacts}/crane-artifact-list"
+    craneStableVendorDir=1
+    local doNotLinkInheritedArtifacts=1
+    inheritPerCrateArtifacts "${cargoTargetDir}" "${perCrateArtifacts[@]}"
+    return
+  fi
 
   if [ -d "${preparedArtifacts}" ]; then
     local candidateTarZst="${preparedArtifacts}/target.tar.zst"
@@ -19,7 +96,7 @@ inheritCargoArtifacts() {
   if [ -f "${preparedArtifacts}" ]; then
 
     local prevArtifactsCandidate="${preparedArtifacts}.prev"
-    if [ -f "${prevArtifactsCandidate:-}" ]; then
+    if [ -e "${prevArtifactsCandidate:-}" ]; then
       inheritCargoArtifacts "$(realpath "${prevArtifactsCandidate}")" "$cargoTargetDir"
     fi
 
@@ -116,6 +193,10 @@ inheritCargoArtifacts() {
     false
   fi
 }
+
+if [ -n "${cranePerCrate-}" ]; then
+  postPatchHooks+=(inheritPerCrateArtifactsFromEnv)
+fi
 
 if [ -n "${cargoArtifacts-}" ]; then
   # NB: inherit cargo artifacts after patching is done, that way target directory

@@ -77,6 +77,29 @@ dedupAndInstallCargoArtifactsDir() {
   mv "${cargoTargetDir}" --target-directory="${dest}"
 }
 
+installPerCrateArtifactsDir() {
+  local dest="${1:?destination directory not defined}/target"
+  local cargoTargetDir="${2:?cargoTargetDir not defined}"
+  local marker="${NIX_BUILD_TOP:?not defined}/.crane-per-crate-marker"
+  local inherited="${NIX_BUILD_TOP}/.crane-per-crate-inherited"
+
+  mkdir -p "${dest}"
+
+  echo "installing new cargo artifacts from ${cargoTargetDir} to ${dest}"
+  (
+    cd "${cargoTargetDir}" || exit 1
+    {
+      LC_ALL=C comm -z -23 \
+        <(find . -mindepth 3 '(' -not -type d -or -type d -empty ')' -print0 | LC_ALL=C sort -z) \
+        "${inherited}"
+      find . -mindepth 3 -type f -newer "${marker}" -print0
+    } \
+      | LC_ALL=C sort -z -u \
+      | { grep -z -v -e 'crane-unit-dummy' -e 'crane_unit_dummy' -e '/\.cargo[^/]*lock$' || true; } \
+      | xargs -0 --no-run-if-empty cp --recursive --parents --no-dereference --no-preserve=ownership -t "${dest}"
+  )
+}
+
 prepareAndInstallCargoArtifactsDir() {
   # Allow for calling with customized parameters
   # or fall back to defaults if none are provided
@@ -104,6 +127,10 @@ prepareAndInstallCargoArtifactsDir() {
       fi
 
       dedupAndInstallCargoArtifactsDir "${dir}" "${cargoTargetDir}" "${prevCargoTargetDir}"
+      ;;
+
+    "use-per-crate")
+      installPerCrateArtifactsDir "${dir}" "${cargoTargetDir}"
       ;;
 
     *)

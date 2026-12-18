@@ -72,6 +72,7 @@ let
         );
 
       buildDepsOnly = callPackage ./buildDepsOnly.nix { };
+      buildDepsPerCrate = callPackage ./buildDepsPerCrate.nix { };
       buildPackage = callPackage ./buildPackage.nix { };
       buildTrunkPackage = callPackage ./buildTrunkPackage.nix { };
       cargoAudit = callPackage ./cargoAudit.nix { };

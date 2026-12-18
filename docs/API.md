@@ -169,6 +169,69 @@ environment variables during the build, you can bring them back via
 * `outputHashes`
 * `outputs`
 
+### `craneLib.buildDepsPerCrate`
+
+`buildDepsPerCrate :: set -> drv`
+
+Like `buildDepsOnly`, but builds every crates.io dependency in its own
+derivation, so that changing `Cargo.lock` only rebuilds the crates which
+changed and the crates which depend on them.
+
+The result can be passed as `cargoArtifacts` to any other crane derivation:
+
+```nix
+craneLib.buildPackage (commonArgs // {
+  cargoArtifacts = craneLib.buildDepsPerCrate commonArgs;
+})
+```
+
+How it works:
+* cargo's unit graph is computed once for the dummified workspace (this is an
+  import-from-derivation, unless `unitGraph` is specified)
+* each crate is built with `cargo build` inside a generated single-crate
+  workspace which pins the exact features every crate in its closure has in the
+  real workspace, after inheriting the artifacts of the crates it depends on
+* only the artifacts created by that build are installed
+* the vendored sources are always made available at
+  `$NIX_BUILD_TOP/.crane-vendor`, since cargo's fingerprints contain the path of
+  the sources
+
+Limitations:
+* only crates from crates.io are built separately. Crates from git or other
+  registries (and crates.io crates which depend on them) are left for the
+  derivation which consumes the artifacts. They are listed in the `unsupported`
+  attribute of the result.
+* only `cargo build` artifacts are prepared (no `cargo check` or `cargo test`)
+* `[patch]` sections of the workspace are not applied
+* reuse relies on all derivations building at the same path, which holds for
+  sandboxed builds on Linux
+* a crate whose build script is never up to date (for example because it prints
+  a `cargo:rerun-if-changed` path which does not exist) is rebuilt by every
+  derivation which depends on it
+* when evaluating with a remote `--store`, Nix refuses to copy the unsigned unit
+  graph back. Either build the `unitGraph` attribute of the result and
+  `nix copy --no-check-sigs` it first, or pass `unitGraph` explicitly
+
+#### Optional attributes
+* `cargoExtraArgs`: additional flags used when computing the unit graph
+  - Default value: `"--locked"`
+* `cargoPerCrateExtraArgs`: additional flags passed to `cargo build` for every
+  crate
+  - Default value: `""`
+* `unitGraph`: a file with the output of `cargo build --unit-graph`, to avoid
+  import-from-derivation
+* `unitGraphArgs`: additional attributes for the derivation which computes the
+  unit graph. By default it only receives the attributes whose name starts with
+  `CARGO_` and `RUSTFLAGS`
+
+All other attributes are passed to every per crate derivation, so they are
+built with the same environment as the real workspace.
+
+#### Result attributes
+* `perCrate`: the per crate derivations, by `name@version`
+* `unitGraph`: the unit graph used
+* `unsupported`: the crates which are not built separately
+
 ### `craneLib.buildPackage`
 
 `buildPackage :: set -> drv`
